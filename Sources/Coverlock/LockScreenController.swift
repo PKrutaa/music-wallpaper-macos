@@ -218,10 +218,7 @@ private struct LockControls: View {
                 if lyrics.isEnabled {
                     LyricsStage(track: track, music: music, lyrics: lyrics, motionURL: motionURL)
                 } else {
-                    Player(motionURL: nil, track: track, nowPlaying: music, lyrics: lyrics,
-                           expanded: true, coverSize: 230, cardWidth: 424)
-                        .fixedSize()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CompactPlayer(track: track, nowPlaying: music)
                 }
             }
             .environment(\.colorScheme, .dark)

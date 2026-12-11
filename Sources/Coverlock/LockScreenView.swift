@@ -44,13 +44,17 @@ struct LockScreenView: View {
                     .frame(width: panel.width, height: panel.height)
                     .position(x: size.width / 2, y: size.height / 2)
             } else if let track = nowPlaying.track {
-                Player(motionURL: backdrop == .overlay && !showLyrics ? nil : motionURL, track: track, nowPlaying: nowPlaying, lyrics: lyrics,
-                       expanded: expanded, coverSize: min(size.height * 0.3, 380))
-                    .frame(maxWidth: min(size.width * 0.8, 1040))
-                    // With the overlay nothing sits at the bottom, so centre the player in the
-                    // space under the clock. Otherwise keep it clear of the password field.
-                    .position(x: size.width / 2, y: size.height * (backdrop == .overlay ? (expanded ? 0.78 : 0.58) : 0.5))
-                    .transition(.opacity)
+                let bounds = CGRect(origin: .zero, size: size)
+                let panel = CompactLayout.panel(in: bounds)
+                if !expanded {
+                    let poster = CompactLayout.poster(nowPlaying.artwork?.size ?? CGSize(width: 1, height: 1), in: bounds)
+                    Cover(image: nowPlaying.artwork, size: min(poster.width, poster.height),
+                          motionURL: backdrop == .off ? motionURL : nil, playing: nowPlaying.isPlaying)
+                        .position(x: poster.midX, y: size.height - poster.midY)
+                }
+                CompactPlayer(track: track, nowPlaying: nowPlaying)
+                    .frame(width: panel.width, height: panel.height)
+                    .position(x: panel.midX, y: size.height - panel.midY)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -123,37 +127,40 @@ private struct LockClock: View {
     }
 }
 
-struct Player: View {
-    let motionURL: URL?
+struct CompactPlayer: View {
     let track: Track
     @ObservedObject var nowPlaying: NowPlaying
-    @ObservedObject var lyrics: LyricsStore
-    let expanded: Bool
-    let coverSize: CGFloat
-    var cardWidth: CGFloat? = nil
 
     var body: some View {
-        VStack(spacing: 18) {
-            if !expanded { Cover(image: nowPlaying.artwork, size: coverSize, motionURL: motionURL, playing: nowPlaying.isPlaying) }
-            VStack(spacing: 6) {
-                Text(track.title).font(.headline).lineLimit(1).padding(.horizontal, 32)
-                    .frame(maxWidth: .infinity)
-                    .overlay(alignment: .trailing) {
-                        Image(systemName: "waveform")
-                            .symbolEffect(.variableColor.iterative, isActive: nowPlaying.isPlaying)
-                            .foregroundStyle(.secondary).accessibilityHidden(true)
+        GeometryReader { geometry in
+            let scale = min(1, geometry.size.width / CompactLayout.playerSize.width,
+                            geometry.size.height / CompactLayout.playerSize.height)
+            VStack(spacing: 10) {
+                VStack(spacing: 3) {
+                    Text(track.title)
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                    let detail = [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — ")
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 17, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.83))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                Text(track.artist).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
                 Progress(nowPlaying: nowPlaying, duration: track.duration)
                 Controls(nowPlaying: nowPlaying)
             }
-            .padding(16)
-            .frame(width: cardWidth ?? max(320, coverSize * 1.65))
-            .glassEffect(.regular, in: .rect(cornerRadius: 26))
-            .offset(y: min(24, coverSize * 0.08))
+            .frame(width: 424)
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.8), radius: 3, y: 1)
+            .scaleEffect(scale, anchor: .top)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
     }
-
 }
 
 struct Cover: View {
