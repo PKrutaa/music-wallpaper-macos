@@ -8,6 +8,7 @@ final class LockScreenController {
     private let nowPlaying: NowPlaying
     private let lyrics: LyricsStore
     private var windows: [NSWindow] = []
+    var setLyricsBackdrop: ((Bool) -> Void)?
     private var isLocked = false
     private var previewTimer: Timer?
     private var resyncTimer: Timer?
@@ -28,6 +29,15 @@ final class LockScreenController {
         center.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             self?.unlocked()
         }
+
+        lyrics.$isEnabled.removeDuplicates().dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.isLocked else { return }
+                self.dismiss()
+                self.present(onLockScreen: true)
+            }
+            .store(in: &subscriptions)
 
         // @Published fires before the value changes; hop a run loop turn to read the new one.
         nowPlaying.$track.map { $0?.id }.removeDuplicates()
@@ -53,14 +63,24 @@ final class LockScreenController {
     }
 
     private func locked() {
-        NSLog("Coverlock: screen locked, track=\(nowPlaying.track?.title ?? "none")")
-        isLocked = true
+        NSLog("Coverlock: screen locked")
+        guard !isLocked else { return }
         endPreview()
+        isLocked = true
         present(onLockScreen: true)
         // The playhead can drift from seeks that don't post a notification; keep lyrics honest.
         resyncTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self, self.nowPlaying.isPlaying else { return }
             self.nowPlaying.syncPosition()
+        }
+    }
+
+    func startSelectedScreenSaver() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        let engine = URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app")
+        NSWorkspace.shared.openApplication(at: engine, configuration: configuration) { _, error in
+            if let error { NSLog("Coverlock: screen saver launch failed: %@", error.localizedDescription) }
         }
     }
 
@@ -87,12 +107,28 @@ final class LockScreenController {
 
         let backdrop = Settings.backdrop
 
+        if onLockScreen { setLyricsBackdrop?(lyrics.isEnabled && backdrop == .overlay) }
         for screen in NSScreen.screens {
             let window = LockScreenWindow(screen: screen)
-            window.contentView = FirstMouseHostingView(rootView: LockScreenView(
-                nowPlaying: nowPlaying, lyrics: lyrics,
-                backdrop: backdrop, showLyrics: Settings.lyrics, size: screen.frame.size
-            ))
+            if onLockScreen {
+                let frame = screen.frame
+                let panel: CGRect
+                if lyrics.isEnabled {
+                    let size = LyricsStage.size(in: frame.size)
+                    panel = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                                   width: size.width, height: size.height)
+                } else {
+                    panel = CompactLayout.panel(in: frame)
+                }
+                let host = FirstMouseHostingView(rootView: LockControls(music: nowPlaying, lyrics: lyrics))
+                host.sizingOptions = []
+                window.contentView = host
+                window.setFrame(panel, display: false)
+            } else {
+                window.contentView = FirstMouseHostingView(rootView: LockScreenView(
+                    nowPlaying: nowPlaying, lyrics: lyrics, backdrop: backdrop,
+                    size: screen.frame.size))
+            }
             window.alphaValue = 0
             window.orderFrontRegardless()
             if onLockScreen { SkyLight.shared.attach(window) }
@@ -112,6 +148,7 @@ final class LockScreenController {
             window.close()
         }
         windows = []
+        setLyricsBackdrop?(false)
     }
 }
 
@@ -139,4 +176,33 @@ private final class LockScreenWindow: NSPanel {
 /// Lets the play/skip buttons respond to the first click on a window that is never key.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private struct LockControls: View {
+    @ObservedObject var music: NowPlaying
+    @ObservedObject var lyrics: LyricsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motionURL: URL?
+
+    var body: some View {
+        if let track = music.track {
+            Group {
+                if lyrics.isEnabled {
+                    LyricsStage(track: track, music: music, lyrics: lyrics, motionURL: motionURL)
+                } else {
+                    Player(motionURL: nil, track: track, nowPlaying: music, lyrics: lyrics,
+                           expanded: true, coverSize: 230, cardWidth: 424)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .task(id: lyrics.isEnabled && !reduceMotion && music.app == .music ? track.artist + "|" + track.album : "") {
+                motionURL = nil
+                guard lyrics.isEnabled, !reduceMotion, music.app == .music else { return }
+                let url = try? await ArtworkCatalog.shared.motionURL(for: track)
+                if !Task.isCancelled { motionURL = url }
+            }
+        }
+    }
 }

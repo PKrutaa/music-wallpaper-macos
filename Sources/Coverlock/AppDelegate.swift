@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nowPlaying.start()
         nativeArt.start(nowPlaying)
         lyrics.start()
+        lockScreen.setLyricsBackdrop = { [weak self] in self?.nativeArt.setLyricsBackdrop($0) }
         lockScreen.start()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
