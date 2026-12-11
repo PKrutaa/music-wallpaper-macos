@@ -1,11 +1,14 @@
 import AppKit
 import ServiceManagement
+import Combine
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor private lazy var nativeArt = NativeArt()
     private let nowPlaying = NowPlaying()
     private lazy var lyrics = LyricsStore(nowPlaying: nowPlaying)
     private lazy var lockScreen = LockScreenController(nowPlaying: nowPlaying, lyrics: lyrics)
+    private let shortcut = AlbumLockShortcut()
+    private var shortcutSubscription: AnyCancellable?
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -15,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lyrics.start()
         lockScreen.setLyricsBackdrop = { [weak self] in self?.nativeArt.setLyricsBackdrop($0) }
         lockScreen.start()
+        shortcutSubscription = nowPlaying.$track.sink { [weak self] track in
+            self?.shortcut?.setActive(Settings.enabled && Settings.backdrop == .overlay && track != nil)
+        }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Coverlock")
@@ -25,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { nativeArt.stop() }
 
+    private func updateShortcut() {
+        shortcut?.setActive(Settings.enabled && Settings.backdrop == .overlay && nowPlaying.track != nil)
+    }
+
     // MARK: Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -34,7 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: playing, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
 
-        menu.addItem(item("Show on lock screen", checked: Settings.enabled) { Settings.enabled.toggle() })
+        menu.addItem(item("Show on lock screen", checked: Settings.enabled) { [weak self] in
+            Settings.enabled.toggle()
+            self?.updateShortcut()
+        })
         menu.addItem(item("Show lyrics", checked: Settings.lyrics) { Settings.lyrics.toggle() })
 
         let background = NSMenuItem(title: "Background", action: nil, keyEquivalent: "")
@@ -42,11 +55,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for backdrop in Backdrop.allCases {
             backgrounds.addItem(item(backdrop.title, checked: Settings.backdrop == backdrop) {
                 Settings.backdrop = backdrop
+                self.updateShortcut()
             })
         }
         background.submenu = backgrounds
         menu.addItem(background)
 
+        menu.addItem(item("Iniciar protetor com a capa", checked: false) { [weak self] in
+            self?.lockScreen.startSelectedScreenSaver()
+        })
         let preview = item("Preview for 10 seconds", checked: false) { [weak self] in self?.lockScreen.preview() }
         preview.isEnabled = nowPlaying.track != nil
         menu.addItem(preview)
