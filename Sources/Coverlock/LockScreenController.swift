@@ -45,20 +45,6 @@ final class LockScreenController {
         present(onLockScreen: false)
     }
 
-    /// Renders the lock screen player for the main screen to a PNG, for checking the layout
-    /// without needing screen recording permission.
-    @MainActor
-    func snapshot(to url: URL, backdrop: Backdrop) {
-        guard let screen = NSScreen.main else { return }
-        let renderer = ImageRenderer(content: LockScreenView(
-            nowPlaying: nowPlaying, lyrics: lyrics, backdrop: backdrop,
-            showLyrics: Settings.lyrics, size: screen.frame.size
-        ))
-        renderer.scale = screen.backingScaleFactor
-        guard let image = renderer.cgImage else { return }
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
-    }
-
     private func endPreview() {
         guard previewTimer != nil else { return }
         previewTimer?.invalidate()

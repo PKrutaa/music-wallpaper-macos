@@ -13,22 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lyrics.start()
         lockScreen.start()
 
-        // Lets `scripts/preview.sh` show the preview without clicking the menu.
-        DistributedNotificationCenter.default().addObserver(
-            forName: .init("com.krabduke.coverlock.preview"), object: nil, queue: .main
-        ) { [weak self] _ in self?.lockScreen.preview() }
-        // `scripts/snapshot.sh <path> [overlay|off]` renders the player to a PNG.
-        DistributedNotificationCenter.default().addObserver(
-            forName: .init("com.krabduke.coverlock.snapshot"), object: nil, queue: .main
-        ) { [weak self] note in
-            guard let path = note.object as? String else { return }
-            let parts = path.split(separator: "|").map(String.init)
-            let backdrop = parts.count > 1 ? Backdrop(rawValue: parts[1]) ?? .overlay : .overlay
-            MainActor.assumeIsolated {
-                self?.lockScreen.snapshot(to: URL(fileURLWithPath: parts[0]), backdrop: backdrop)
-            }
-        }
-
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Coverlock")
         let menu = NSMenu()
