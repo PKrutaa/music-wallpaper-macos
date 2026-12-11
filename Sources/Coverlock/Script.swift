@@ -34,6 +34,25 @@ enum Script {
         guard app.isRunning else { return nil }
         return run("tell application \"\(app.name)\"\n\(body)\nend tell")
     }
+
+    /// A playback notification can arrive after Music has already switched tracks.
+    static func musicFavorite(for id: String) -> Bool? {
+        guard let result = tell(.music, """
+            set t to current track
+            return {persistent ID of t, favorited of t}
+            """), result.item(1)?.stringValue == id else { return nil }
+        return result.item(2)?.booleanValue
+    }
+
+    static func setMusicFavorite(_ value: Bool, for id: String) -> Bool {
+        guard id.count == 16, id.allSatisfy(\.isHexDigit) else { return false }
+        return tell(.music, """
+            set t to current track
+            if persistent ID of t is not "\(id)" then return false
+            set favorited of t to \(value ? "true" : "false")
+            return true
+            """)?.booleanValue == true
+    }
 }
 
 extension NSAppleEventDescriptor {

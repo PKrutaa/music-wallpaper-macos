@@ -42,6 +42,9 @@ final class NowPlaying: ObservableObject {
     func previous() { send("previous track") }
 
     @Published private(set) var favorite: Bool?
+    @Published private var pendingFavoriteID: String?
+    var favoriteIsPending: Bool { pendingFavoriteID != nil }
+    private var favoriteConfirmation: Task<Void, Never>?
     struct Output: Identifiable {
         let id: Int32
         let name: String
@@ -49,12 +52,35 @@ final class NowPlaying: ObservableObject {
     }
 
     func toggleFavorite() {
-        guard app == .music else { return }
-        favorite = Script.tell(.music, """
-            set t to current track
-            set favorited of t to not (favorited of t)
-            return favorited of t
-            """)?.booleanValue
+        guard app == .music, let id = track?.id, let previous = favorite, !favoriteIsPending else { return }
+        let requested = !previous
+        guard Script.setMusicFavorite(requested, for: id) else { refreshFavorite(); return }
+        pendingFavoriteID = id
+        favorite = requested
+        // Music accepts cloud writes before its current track reflects the change.
+        favoriteConfirmation = Task { @MainActor [weak self] in
+            for delay in [250, 500, 1_000, 2_000, 4_000, 8_000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, self.app == .music, self.track?.id == id, self.pendingFavoriteID == id else { return }
+                if Script.musicFavorite(for: id) == requested {
+                    self.pendingFavoriteID = nil
+                    return
+                }
+            }
+            guard let self, self.pendingFavoriteID == id else { return }
+            self.pendingFavoriteID = nil
+            self.refreshFavorite()
+        }
+    }
+
+    func refreshFavorite() {
+        let id = app == .music ? track?.id : nil
+        if let id, pendingFavoriteID == id { return }
+        favoriteConfirmation?.cancel()
+        favoriteConfirmation = nil
+        if pendingFavoriteID != nil { pendingFavoriteID = nil }
+        let current = id.flatMap { Script.musicFavorite(for: $0) }
+        if current != favorite { favorite = current }
     }
 
     func audioOutputs() -> [Output] {
@@ -91,6 +117,7 @@ final class NowPlaying: ObservableObject {
 
     /// Re-reads the playhead, which the notifications don't always include (e.g. after a seek).
     func syncPosition() {
+        refreshFavorite()
         guard let app, let position = Script.tell(app, "player position")?.doubleValue else { return }
         anchorPosition = position
         anchorDate = Date()
@@ -133,13 +160,12 @@ final class NowPlaying: ObservableObject {
         app = source
         isPlaying = playing
         if changed {
-            favorite = source == .music ? Script.tell(.music, "favorited of current track")?.booleanValue : nil
             artwork = nil
             track = new
             artworkTask?.cancel()
             loadArtwork(source, track: new)
         }
-        if position == nil { syncPosition() }
+        if position == nil { syncPosition() } else { refreshFavorite() }
     }
 
     private func clear(_ source: PlayerApp) {
@@ -149,6 +175,7 @@ final class NowPlaying: ObservableObject {
         track = nil
         artwork = nil
         isPlaying = false
+        refreshFavorite()
     }
 
     // MARK: Artwork
