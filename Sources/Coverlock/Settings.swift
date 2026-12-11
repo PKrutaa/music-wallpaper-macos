@@ -25,7 +25,7 @@ enum Settings {
         defaults.register(defaults: [
             "enabled": true,
             "backdrop": Backdrop.overlay.rawValue,
-            "lyrics": true,
+            "lyrics": false,
         ])
     }
 

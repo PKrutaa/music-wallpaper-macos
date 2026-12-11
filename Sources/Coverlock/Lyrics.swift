@@ -12,9 +12,12 @@ struct LyricLine: Equatable {
 final class LyricsStore: ObservableObject {
     @Published private(set) var lines: [LyricLine] = []
 
+    @Published private(set) var isEnabled = Settings.lyrics
+    @Published private(set) var isLoading = false
+
     private let nowPlaying: NowPlaying
     private var cache: [String: [LyricLine]] = [:]
-    private var currentID: String?
+    private var requestTask: Task<Void, Never>?
     private var subscription: AnyCancellable?
 
     init(nowPlaying: NowPlaying) {
@@ -22,9 +25,16 @@ final class LyricsStore: ObservableObject {
     }
 
     func start() {
-        subscription = nowPlaying.$track
+        let preference = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in Settings.lyrics }
+            .prepend(Settings.lyrics)
             .removeDuplicates()
-            .sink { [weak self] in self?.load($0) }
+        subscription = nowPlaying.$track.removeDuplicates().combineLatest(preference)
+            .sink { [weak self] track, enabled in
+                guard let self else { return }
+                self.isEnabled = enabled
+                self.load(enabled ? track : nil)
+            }
     }
 
     /// The line being sung at `position`, or nil before the first one.
@@ -33,19 +43,21 @@ final class LyricsStore: ObservableObject {
     }
 
     private func load(_ track: Track?) {
+        requestTask?.cancel()
+        isLoading = false
         lines = []
-        currentID = track?.id
-        guard let track, Settings.lyrics else { return }
+        guard let track else { return }
         if let cached = cache[track.id] {
             lines = cached
             return
         }
-        Task {
+        isLoading = true
+        requestTask = Task { @MainActor [weak self] in
             let fetched = await Self.fetch(track)
-            await MainActor.run {
-                self.cache[track.id] = fetched
-                if self.currentID == track.id { self.lines = fetched }
-            }
+            guard !Task.isCancelled, let self else { return }
+            if !fetched.isEmpty { self.cache[track.id] = fetched }
+            self.lines = fetched
+            self.isLoading = false
         }
     }
 
@@ -61,6 +73,8 @@ final class LyricsStore: ObservableObject {
            let synced = match["syncedLyrics"] as? String {
             return parse(synced)
         }
+
+        guard !Task.isCancelled else { return [] }
 
         // The exact lookup is strict about album and duration; fall back to a search.
         var search = URLComponents(string: "https://lrclib.net/api/search")!
@@ -78,7 +92,7 @@ final class LyricsStore: ObservableObject {
 
     private static func request(_ url: URL) async -> Any? {
         var request = URLRequest(url: url)
-        request.setValue("Coverlock (https://github.com/krabduke/coverlock)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Coverlock (https://github.com/PKrutaa/music-wallpaper-macos)", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
