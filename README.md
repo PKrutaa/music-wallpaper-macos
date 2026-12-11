@@ -67,7 +67,7 @@ Coverlock appends the 22-character track ID and reads a JSON object with a `canv
 
 Coverlock reads track metadata and sends playback commands using Apple Events. Artwork searches send the track title and artist to Apple. When lyrics are enabled, Coverlock sends the title, artist, album, and track duration to LRCLIB. Spotify supplies its own cover image URL. Canvas lookup fetches the same index from GitHub for all listeners. A configured local resolver receives the Spotify track ID. The video streams from Spotify’s CDN. [Apple’s catalog search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) · [LRCLIB](https://lrclib.net)
 
-Coverlock stores the current artwork and playback state in `~/Library/Application Support/Coverlock/NativeArt/`. The sandboxed AlbumSaver extension reads that directory and uses the network to stream animated artwork. The media controls accept clicks while your Mac is locked. Password entry stays in the native macOS login field.
+Coverlock streams the current Canvas through AVFoundation. Changing or stopping the track releases its player item. The app keeps no video archive. macOS manages transient playback buffers. Coverlock stores the current static cover and playback state in `~/Library/Application Support/Coverlock/NativeArt/`. The sandboxed AlbumSaver extension reads that directory and uses the network to stream animated artwork. The media controls accept clicks while your Mac is locked. Password entry stays in the native macOS login field.
 
 ## Development
 

@@ -22,17 +22,21 @@ actor SpotifyCanvas {
 
     private var catalog: Task<[String: URL], Error>?
 
-    private var lastLookup: (id: String, base: URL, task: Task<URL?, Never>)?
+    private var inFlight: (id: String, base: URL, task: Task<URL?, Never>)?
 
     func video(for trackID: String) async throws -> URL? {
         let id = trackID.hasPrefix("spotify:track:") ? String(trackID.dropFirst("spotify:track:".count)) : trackID
         guard id.utf8.count == 22, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
         if let base = Self.localResolver {
-            if lastLookup?.id != id || lastLookup?.base != base {
-                lastLookup?.task.cancel()
-                lastLookup = (id, base, Task { await Self.query(base, id: id) })
+            if inFlight?.id != id || inFlight?.base != base {
+                inFlight?.task.cancel()
+                inFlight = (id, base, Task { await Self.query(base, id: id) })
             }
-            if let url = await lastLookup?.task.value { return url }
+            if let task = inFlight?.task {
+                let video = await task.value
+                if inFlight?.task == task { inFlight = nil }
+                if let video { return video }
+            }
         }
         return try await indexedVideo(for: "spotify:track:" + id)
     }

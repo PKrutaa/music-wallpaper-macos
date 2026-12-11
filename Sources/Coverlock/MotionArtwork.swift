@@ -148,6 +148,9 @@ struct MotionLayer: NSViewRepresentable {
         view.readiness = nil
         view.player.pause()
         view.loop?.disableLooping()
+        view.loop = nil
         view.player.removeAllItems()
+        view.video.player = nil
+        view.source = nil
     }
 }
