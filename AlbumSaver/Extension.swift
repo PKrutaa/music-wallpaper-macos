@@ -9,10 +9,37 @@ private let renderLog = Logger(subsystem: "com.krabduke.coverlock.AlbumSaver", c
 
 @objc(CoverlockSaverExtension) final class SaverExtension: ScreenSaverExtension {}
 @objc(CoverlockSaverController) final class SaverController: ScreenSaverViewController {
+    private var alignedFrame: NSRect?
+
     override func loadView() {
         let saver = AlbumView(frame: .zero, isPreview: false)!
         saver.autoresizingMask = [.width, .height]
         view = saver
+    }
+
+    override func remoteViewSizeChanged(_ size: NSSize, transaction: Any?) -> Bool {
+        let result = super.remoteViewSizeChanged(size, transaction: transaction)
+        // The remote host places the service window after delivering the size.
+        DispatchQueue.main.async { [weak self] in self?.alignSurface(size: size) }
+        return result
+    }
+
+    private func alignSurface(size: NSSize) {
+        guard let window = view.window, window.frame.size == size, window.frame != alignedFrame else { return }
+        // Full-screen saver frames arrive in Quartz's top-left display coordinates.
+        // Match the whole frame so a preview or a second display of identical size
+        // cannot accidentally pick the main display's backing scale.
+        guard let target = NSScreen.screens.first(where: { screen in
+            guard let number = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayBounds(number.uint32Value) == window.frame
+        }) else { return }
+        alignedFrame = target.frame
+        if window.frame.origin != target.frame.origin {
+            window.setFrameOrigin(target.frame.origin)
+            view.needsDisplay = true
+        }
+        let pixels = view.convertToBacking(view.bounds).size
+        renderLog.notice("Saver backing \(Int(pixels.width)) x \(Int(pixels.height)) on \(target.localizedName, privacy: .public)")
     }
 }
 
