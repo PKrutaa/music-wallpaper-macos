@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         background.submenu = backgrounds
         menu.addItem(background)
 
-        menu.addItem(item("Iniciar protetor com a capa", checked: false) { [weak self] in
+        menu.addItem(item("Start screen saver", checked: false) { [weak self] in
             self?.lockScreen.startSelectedScreenSaver()
         })
         let preview = item("Preview for 10 seconds", checked: false) { [weak self] in self?.lockScreen.preview() }

@@ -37,7 +37,7 @@ struct LyricsStage: View {
                 }
                 .frame(width: column)
                 if lyrics.lines.isEmpty {
-                    Text(lyrics.isLoading ? "Buscando letra…" : "Letra sincronizada indisponível")
+                    Text(lyrics.isLoading ? "Loading lyrics…" : "Synced lyrics unavailable")
                         .font(.title3.weight(.medium))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

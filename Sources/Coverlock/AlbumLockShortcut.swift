@@ -48,8 +48,8 @@ final class AlbumLockShortcut {
         if lockStatus != noErr {
             setActive(false)
             let alert = NSAlert()
-            alert.messageText = "O macOS não confirmou o bloqueio"
-            alert.informativeText = "Use Control + Command + Q novamente para acionar o bloqueio do sistema."
+            alert.messageText = "macOS could not confirm that your Mac is locked"
+            alert.informativeText = "Press Control + Command + Q again to lock your Mac."
             alert.runModal()
         }
     }

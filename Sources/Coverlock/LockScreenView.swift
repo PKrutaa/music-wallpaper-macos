@@ -56,7 +56,7 @@ struct LockScreenView: View {
         .frame(width: size.width, height: size.height)
         .overlay(alignment: .bottomTrailing) {
             if let revealLogin {
-                Button("Mostrar login do Mac", systemImage: "lock", action: revealLogin)
+                Button("Show Mac login", systemImage: "lock", action: revealLogin)
                     .buttonStyle(.glass)
                     .padding(20)
             }
@@ -203,7 +203,7 @@ struct Progress: View {
                     }
                 })
                 .disabled(duration <= 0)
-                .accessibilityLabel("Posição na música")
+                .accessibilityLabel("Playback position")
             if labelsBelow {
                 VStack(spacing: 2) {
                     slider
@@ -243,7 +243,7 @@ struct Controls: View {
         HStack(spacing: 6) {
             if nowPlaying.app == .music {
                 button(nowPlaying.favorite == true ? "star.fill" : "star", size: 20, action: nowPlaying.toggleFavorite)
-                    .accessibilityLabel(nowPlaying.favorite == true ? "Remover dos favoritos" : "Favoritar")
+                    .accessibilityLabel(nowPlaying.favorite == true ? "Remove from favorites" : "Add to favorites")
             }
             button("backward.fill", size: 24, action: nowPlaying.previous)
             button(nowPlaying.isPlaying ? "pause.fill" : "play.fill", size: 38, action: nowPlaying.playPause)
@@ -252,13 +252,13 @@ struct Controls: View {
                 button("airplayaudio", size: 20) {
                     picking.toggle()
                     if picking { outputs = nowPlaying.audioOutputs(); error = false }
-                }.accessibilityLabel("Saída de áudio")
+                }.accessibilityLabel("Audio output")
             }
         }
         if picking && nowPlaying.app == .music {
             ScrollView {
                 VStack {
-                    if outputs.isEmpty { Text("Nenhuma saída disponível").font(.caption) }
+                    if outputs.isEmpty { Text("No audio outputs available").font(.caption) }
                     ForEach(outputs) { output in
                         Button {
                             if nowPlaying.selectOutput(output) { picking = false }
@@ -267,7 +267,7 @@ struct Controls: View {
                             HStack { Text(output.name); if output.selected { Image(systemName: "checkmark") } }
                         }.buttonStyle(.plain)
                     }
-                    if error { Text("O Música não conseguiu selecionar essa saída.").font(.caption) }
+                    if error { Text("Music couldn’t switch to this audio output.").font(.caption) }
                 }
             }.frame(height: 54)
         }
