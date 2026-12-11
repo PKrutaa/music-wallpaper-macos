@@ -2,12 +2,12 @@
 
 Press **Control + Command + Q** to lock your Mac with the current album cover on screen. When animated artwork is available in Apple Music, it can fill the display. For static artwork, Coverlock places the cover above the player against a blurred background. macOS handles the login screen, password field, and Touch ID.
 
-The **compact player** shows the track title with the artist and album beneath it. You can play, pause, skip tracks, or drag the scrubber to seek. It fades with the login controls and returns when they reappear. Turn on **Show lyrics** to see the cover and playback controls on the left and time-synced lyrics on the right. Click a line to jump to that point in the song. Each display gets its own layout.
+The **compact player** shows the track title with the artist and album beneath it. You can play, pause, skip tracks, or drag the scrubber to seek. The timeline and playback buttons fade with the login controls. The title, artist, and album stay visible. Turn on **Show lyrics** to see the cover and playback controls on the left and time-synced lyrics on the right. Click a line to jump to that point in the song. Each display gets its own layout.
 
 ## Requirements
 
 - A Mac running **macOS 26 or later** and developer tools that include the **macOS 26 SDK or later**. Coverlock uses SwiftUI, AppKit, and AVFoundation.
-- The **Music** or **Spotify** desktop app. The Music integration also supports animated artwork, favorites, and AirPlay output selection. Catalog artwork and lyrics require an internet connection and depend on availability for each track.
+- The **Music** or **Spotify** desktop app. Both apps support cover art, play/pause, previous/next, seeking, and synced lyrics when available. Spotify uses the static album cover supplied by its desktop app. Music also supports animated artwork, favorites, and AirPlay output selection. Catalog artwork and lyrics require an internet connection and depend on availability for each track.
 
 Coverlock was tested on an Apple silicon Mac running macOS 27.0.1 with Swift 6.3.2, SDK 26.5, a built-in Retina display, and an LG ultrawide monitor. The lock screen integration uses private macOS interfaces and may need updates after a macOS upgrade.
 
@@ -49,7 +49,7 @@ Coverlock was tested on an Apple silicon Mac running macOS 27.0.1 with Swift 6.3
   ```
 
 - **Lyrics appear, but the artwork is missing.** Lyrics and artwork come from separate sources. For tracks in Music, Coverlock checks for local artwork, then looks up the matching album edition in Apple’s catalog. A soft background appears while the cover loads.
-- **The menu doesn’t show the current track.** Make sure the player is open and has a track loaded. Check that Coverlock has Automation permission for that player.
+- **The menu doesn’t show the current track.** When both players are open, start playback in the app you want to control. Make sure it has a track loaded. Check that Coverlock has Automation permission for that player.
 
 ## Privacy and data
 
