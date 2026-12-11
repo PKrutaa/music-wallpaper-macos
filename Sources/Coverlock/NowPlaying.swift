@@ -17,6 +17,7 @@ final class NowPlaying: ObservableObject {
     @Published private(set) var artwork: NSImage?
     @Published private(set) var isPlaying = false
 
+    private var artworkTask: Task<Void, Never>?
     private var anchorPosition: Double = 0
     private var anchorDate = Date()
 
@@ -40,6 +41,49 @@ final class NowPlaying: ObservableObject {
     func next() { send("next track") }
     func previous() { send("previous track") }
 
+    @Published private(set) var favorite: Bool?
+    struct Output: Identifiable {
+        let id: Int32
+        let name: String
+        let selected: Bool
+    }
+
+    func toggleFavorite() {
+        guard app == .music else { return }
+        favorite = Script.tell(.music, """
+            set t to current track
+            set favorited of t to not (favorited of t)
+            return favorited of t
+            """)?.booleanValue
+    }
+
+    func audioOutputs() -> [Output] {
+        guard app == .music, let list = Script.tell(.music, """
+            set rows to {}
+            repeat with d in (every AirPlay device whose available is true and supports audio is true)
+                set end of rows to {id of d, name of d, selected of d}
+            end repeat
+            return rows
+            """), list.numberOfItems > 0 else { return [] }
+        return (1...list.numberOfItems).compactMap { index in
+            guard let row = list.item(index), let id = row.item(1)?.int32Value,
+                  let name = row.item(2)?.stringValue else { return nil }
+            return Output(id: id, name: name, selected: row.item(3)?.booleanValue == true)
+        }
+    }
+
+    func selectOutput(_ output: Output) -> Bool {
+        guard app == .music else { return false }
+        return Script.tell(.music, "set current AirPlay devices to {AirPlay device id " + String(output.id) + "}") != nil
+    }
+
+    func seek(to seconds: Double) {
+        guard let track, seconds.isFinite else { return }
+        let position = min(max(0, seconds), track.duration)
+        send("set player position to " + String(position))
+        syncPosition()
+    }
+
     private func send(_ command: String) {
         guard let app else { return }
         Script.tell(app, command)
@@ -54,41 +98,8 @@ final class NowPlaying: ObservableObject {
 
     // MARK: Notifications
 
-    @objc private func spotifyChanged(_ note: Notification) {
-        let info = note.userInfo ?? [:]
-        let state = info["Player State"] as? String
-        guard state != "Stopped", let id = info["Track ID"] as? String else {
-            clear(.spotify)
-            return
-        }
-        let track = Track(
-            id: id,
-            title: info["Name"] as? String ?? "",
-            artist: info["Artist"] as? String ?? "",
-            album: info["Album"] as? String ?? "",
-            duration: ((info["Duration"] as? NSNumber)?.doubleValue ?? 0) / 1000
-        )
-        update(.spotify, track: track, playing: state == "Playing",
-               position: (info["Playback Position"] as? NSNumber)?.doubleValue)
-    }
-
-    @objc private func musicChanged(_ note: Notification) {
-        let info = note.userInfo ?? [:]
-        let state = info["Player State"] as? String
-        guard state != "Stopped", let title = info["Name"] as? String else {
-            clear(.music)
-            return
-        }
-        let artist = info["Artist"] as? String ?? ""
-        let track = Track(
-            id: (info["PersistentID"] as? NSNumber)?.stringValue ?? "\(title)|\(artist)",
-            title: title,
-            artist: artist,
-            album: info["Album"] as? String ?? "",
-            duration: ((info["Total Time"] as? NSNumber)?.doubleValue ?? 0) / 1000
-        )
-        update(.music, track: track, playing: state == "Playing", position: nil)
-    }
+    @objc private func spotifyChanged(_ note: Notification) { refresh(.spotify) }
+    @objc private func musicChanged(_ note: Notification) { refresh(.music) }
 
     /// Reads the current state directly, for when Coverlock starts after the music did.
     private func refresh(_ source: PlayerApp) {
@@ -98,7 +109,7 @@ final class NowPlaying: ObservableObject {
         set t to current track
         return {\(idProperty) of t, name of t, artist of t, album of t, duration of t, player position, player state as text}
         """
-        guard let result = Script.tell(source, script), result.numberOfItems == 7 else { return }
+        guard let result = Script.tell(source, script), result.numberOfItems == 7 else { clear(source); return }
         let duration = result.item(5)?.doubleValue ?? 0
         let track = Track(
             id: result.item(1)?.stringValue ?? "",
@@ -106,7 +117,7 @@ final class NowPlaying: ObservableObject {
             artist: result.item(3)?.stringValue ?? "",
             album: result.item(4)?.stringValue ?? "",
             // Spotify reports milliseconds, Music reports seconds.
-            duration: source == .spotify ? duration / 1000 : duration
+            duration: duration.isFinite && duration >= 0 && duration < 1e12 ? (source == .spotify ? duration / 1000 : duration) : 0
         )
         update(source, track: track, playing: result.item(7)?.stringValue == "playing",
                position: result.item(6)?.doubleValue)
@@ -116,21 +127,24 @@ final class NowPlaying: ObservableObject {
         // A pause from one app shouldn't take over while the other one is playing.
         if let app, app != source, isPlaying, !playing { return }
 
-        let changed = new.id != track?.id || source != app
+        let changed = new != track || source != app
         anchorPosition = position ?? (changed ? 0 : self.position())
         anchorDate = Date()
         app = source
         isPlaying = playing
         if changed {
+            favorite = source == .music ? Script.tell(.music, "favorited of current track")?.booleanValue : nil
             artwork = nil
             track = new
-            loadArtwork(source, trackID: new.id)
+            artworkTask?.cancel()
+            loadArtwork(source, track: new)
         }
         if position == nil { syncPosition() }
     }
 
     private func clear(_ source: PlayerApp) {
         guard app == source || app == nil else { return }
+        artworkTask?.cancel()
         app = nil
         track = nil
         artwork = nil
@@ -139,25 +153,27 @@ final class NowPlaying: ObservableObject {
 
     // MARK: Artwork
 
-    private func loadArtwork(_ source: PlayerApp, trackID: String) {
-        switch source {
-        case .spotify:
-            guard let string = Script.tell(.spotify, "artwork url of current track")?.stringValue,
-                  let url = URL(string: string) else { return }
-            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                guard let data, let image = NSImage(data: data) else { return }
-                DispatchQueue.main.async { self?.setArtwork(image, for: trackID) }
-            }.resume()
-        case .music:
-            if let data = Script.tell(.music, "get data of artwork 1 of current track")?.data,
-               let image = NSImage(data: data) {
-                setArtwork(image, for: trackID)
+    private func loadArtwork(_ source: PlayerApp, track: Track) {
+        if source == .music {
+            let read = "if (count of artworks of current track) > 0 then return data of artwork 1 of current track"
+            if let data = Script.tell(.music, read)?.data, let image = NSImage(data: data), image.isValid {
+                artwork = image
+                return
             }
         }
-    }
-
-    private func setArtwork(_ image: NSImage, for trackID: String) {
-        guard track?.id == trackID else { return }
-        artwork = image
+        artworkTask = Task { @MainActor [weak self] in
+            let data: Data?
+            switch source {
+            case .spotify:
+                guard let string = Script.tell(.spotify, "artwork url of current track")?.stringValue,
+                      let url = URL(string: string) else { return }
+                data = try? await URLSession.shared.data(from: url).0
+            case .music:
+                data = try? await ArtworkCatalog.shared.coverData(for: track)
+            }
+            guard !Task.isCancelled, let self, self.app == source, self.track == track,
+                  let data, let image = NSImage(data: data), image.isValid else { return }
+            self.artwork = image
+        }
     }
 }
