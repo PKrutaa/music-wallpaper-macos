@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    @MainActor private lazy var nativeArt = NativeArt()
     private let nowPlaying = NowPlaying()
     private lazy var lyrics = LyricsStore(nowPlaying: nowPlaying)
     private lazy var lockScreen = LockScreenController(nowPlaying: nowPlaying, lyrics: lyrics)
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.register()
         nowPlaying.start()
+        nativeArt.start(nowPlaying)
         lyrics.start()
         lockScreen.start()
 
@@ -19,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
     }
+
+    func applicationWillTerminate(_ notification: Notification) { nativeArt.stop() }
 
     // MARK: Menu
 
