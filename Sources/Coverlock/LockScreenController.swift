@@ -10,6 +10,7 @@ final class LockScreenController {
     private var windows: [NSWindow] = []
     var setLyricsBackdrop: ((Bool) -> Void)?
     private var isLocked = false
+    private var loginUIVisible = false
     private var previewTimer: Timer?
     private var resyncTimer: Timer?
     private var subscriptions: Set<AnyCancellable> = []
@@ -28,6 +29,13 @@ final class LockScreenController {
         }
         center.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             self?.unlocked()
+        }
+
+        center.addObserver(forName: .init("com.apple.screenLockUIIsShown"), object: nil, queue: .main) { [weak self] _ in
+            self?.loginUIChanged(visible: true)
+        }
+        center.addObserver(forName: .init("com.apple.screenLockUIIsHidden"), object: nil, queue: .main) { [weak self] _ in
+            self?.loginUIChanged(visible: false)
         }
 
         lyrics.$isEnabled.removeDuplicates().dropFirst()
@@ -84,9 +92,25 @@ final class LockScreenController {
         }
     }
 
+    private func loginUIChanged(visible: Bool) {
+        guard loginUIVisible != visible else { return }
+        loginUIVisible = visible
+        guard isLocked, !lyrics.isEnabled else { return }
+        for window in windows { setVisible(visible, window: window) }
+    }
+
+    private func setVisible(_ visible: Bool, window: NSWindow) {
+        window.ignoresMouseEvents = !visible
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
+            window.animator().alphaValue = visible ? 1 : 0
+        }
+    }
+
     private func unlocked() {
         NSLog("Coverlock: screen unlocked")
         isLocked = false
+        loginUIVisible = false
         resyncTimer?.invalidate()
         resyncTimer = nil
         dismiss()
@@ -132,9 +156,13 @@ final class LockScreenController {
             window.alphaValue = 0
             window.orderFrontRegardless()
             if onLockScreen { SkyLight.shared.attach(window) }
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.4
-                window.animator().alphaValue = 1
+            if onLockScreen && !lyrics.isEnabled {
+                setVisible(loginUIVisible, window: window)
+            } else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.4
+                    window.animator().alphaValue = 1
+                }
             }
             windows.append(window)
         }
