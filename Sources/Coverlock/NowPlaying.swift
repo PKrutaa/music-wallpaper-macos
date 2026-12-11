@@ -31,8 +31,10 @@ final class NowPlaying: ObservableObject {
                            name: .init("com.spotify.client.PlaybackStateChanged"), object: nil)
         center.addObserver(self, selector: #selector(musicChanged(_:)),
                            name: .init("com.apple.Music.playerInfo"), object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(playerQuit(_:)),
+                           name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         refresh(.spotify)
-        if track == nil { refresh(.music) }
+        if !isPlaying { refresh(.music, onlyIfPlaying: track != nil) }
     }
 
     // MARK: Controls
@@ -128,8 +130,14 @@ final class NowPlaying: ObservableObject {
     @objc private func spotifyChanged(_ note: Notification) { refresh(.spotify) }
     @objc private func musicChanged(_ note: Notification) { refresh(.music) }
 
+    @objc private func playerQuit(_ note: Notification) {
+        guard let application = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let id = application.bundleIdentifier, let source = PlayerApp(rawValue: id) else { return }
+        clear(source)
+    }
+
     /// Reads the current state directly, for when Coverlock starts after the music did.
-    private func refresh(_ source: PlayerApp) {
+    private func refresh(_ source: PlayerApp, onlyIfPlaying: Bool = false) {
         let idProperty = source == .spotify ? "id" : "persistent ID"
         let script = """
         if player state is stopped then return {}
@@ -137,6 +145,9 @@ final class NowPlaying: ObservableObject {
         return {\(idProperty) of t, name of t, artist of t, album of t, duration of t, player position, player state as text}
         """
         guard let result = Script.tell(source, script), result.numberOfItems == 7 else { clear(source); return }
+        let playing = result.item(7)?.stringValue == "playing"
+        if onlyIfPlaying && !playing { return }
+        let wasPlaying = source == app && isPlaying
         let duration = result.item(5)?.doubleValue ?? 0
         let track = Track(
             id: result.item(1)?.stringValue ?? "",
@@ -146,8 +157,10 @@ final class NowPlaying: ObservableObject {
             // Spotify reports milliseconds, Music reports seconds.
             duration: duration.isFinite && duration >= 0 && duration < 1e12 ? (source == .spotify ? duration / 1000 : duration) : 0
         )
-        update(source, track: track, playing: result.item(7)?.stringValue == "playing",
-               position: result.item(6)?.doubleValue)
+        update(source, track: track, playing: playing, position: result.item(6)?.doubleValue)
+        if wasPlaying && !playing {
+            refresh(source == .spotify ? .music : .spotify, onlyIfPlaying: true)
+        }
     }
 
     private func update(_ source: PlayerApp, track new: Track, playing: Bool, position: Double?) {
@@ -169,13 +182,14 @@ final class NowPlaying: ObservableObject {
     }
 
     private func clear(_ source: PlayerApp) {
-        guard app == source || app == nil else { return }
+        guard app == source else { return }
         artworkTask?.cancel()
         app = nil
         track = nil
         artwork = nil
         isPlaying = false
         refreshFavorite()
+        refresh(source == .spotify ? .music : .spotify)
     }
 
     // MARK: Artwork
@@ -192,8 +206,9 @@ final class NowPlaying: ObservableObject {
             let data: Data?
             switch source {
             case .spotify:
-                guard let string = Script.tell(.spotify, "artwork url of current track")?.stringValue,
-                      let url = URL(string: string) else { return }
+                guard let info = Script.tell(.spotify, "set t to current track\nreturn {id of t, artwork url of t}"),
+                      info.item(1)?.stringValue == track.id, let string = info.item(2)?.stringValue,
+                      let url = URL(string: string), url.scheme == "https" else { return }
                 data = try? await URLSession.shared.data(from: url).0
             case .music:
                 data = try? await ArtworkCatalog.shared.coverData(for: track)
