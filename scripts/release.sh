@@ -7,4 +7,4 @@ tag="${1:?usage: scripts/release.sh vX.Y.Z}"
 mkdir -p dist
 rm -f dist/Coverlock.zip
 ditto -c -k --keepParent build/Coverlock.app dist/Coverlock.zip
-gh release create "$tag" dist/Coverlock.zip --title "Coverlock $tag" --notes "Download Coverlock.zip, unzip, and move Coverlock.app to Applications. Or run the one-line installer from the README."
+gh release create "$tag" dist/Coverlock.zip --title "Coverlock $tag" --notes "Download Coverlock.zip, unzip, and move Coverlock.app to Applications. See the README for screen saver setup and source installation."
