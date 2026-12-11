@@ -9,8 +9,6 @@ private let renderLog = Logger(subsystem: "com.krabduke.coverlock.AlbumSaver", c
 
 @objc(CoverlockSaverExtension) final class SaverExtension: ScreenSaverExtension {}
 @objc(CoverlockSaverController) final class SaverController: ScreenSaverViewController {
-    private var alignedFrame: NSRect?
-
     override func loadView() {
         let saver = AlbumView(frame: .zero, isPreview: false)!
         saver.autoresizingMask = [.width, .height]
@@ -19,31 +17,18 @@ private let renderLog = Logger(subsystem: "com.krabduke.coverlock.AlbumSaver", c
 
     override func remoteViewSizeChanged(_ size: NSSize, transaction: Any?) -> Bool {
         let result = super.remoteViewSizeChanged(size, transaction: transaction)
-        // The remote host places the service window after delivering the size.
-        DispatchQueue.main.async { [weak self] in self?.alignSurface(size: size) }
+        // The host sets its window frame after sending the new view size.
+        DispatchQueue.main.async { [weak self] in (self?.view as? AlbumView)?.updateGeometry() }
         return result
-    }
-
-    private func alignSurface(size: NSSize) {
-        guard let window = view.window, window.frame.size == size, window.frame != alignedFrame else { return }
-        // Full-screen saver frames arrive in Quartz's top-left display coordinates.
-        // Match the whole frame so a preview or a second display of identical size
-        // cannot accidentally pick the main display's backing scale.
-        guard let target = NSScreen.screens.first(where: { screen in
-            guard let number = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber else { return false }
-            return CGDisplayBounds(number.uint32Value) == window.frame
-        }) else { return }
-        alignedFrame = target.frame
-        if window.frame.origin != target.frame.origin {
-            window.setFrameOrigin(target.frame.origin)
-            view.needsDisplay = true
-        }
-        let pixels = view.convertToBacking(view.bounds).size
-        renderLog.notice("Saver backing \(Int(pixels.width)) x \(Int(pixels.height)) on \(target.localizedName, privacy: .public)")
     }
 }
 
 private final class AlbumView: ScreenSaverView {
+    // Composite a complete image into normalized layer bounds. The remote window
+    // can keep the primary display’s backing scale even on a different display.
+    private let surface = CALayer()
+    private var renderSize = CGSize.zero
+    private var renderScale: CGFloat = 1
     private let player = AVPlayer()
     private var output: AVPlayerItemVideoOutput?
     private var frameTimer: Timer?
@@ -63,58 +48,86 @@ private final class AlbumView: ScreenSaverView {
     private var ambient: CGImage?
     private var lyricsBackdrop = false
     private var frameImage: CGImage?
-    private var loggedPoster = false
     private var loggedFrame = false
     private let directory = URL(fileURLWithPath: String(cString: getpwuid(getuid()).pointee.pw_dir))
         .appending(path: "Library/Application Support/Coverlock/NativeArt")
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
+        surface.masksToBounds = true
+        surface.actions = ["contents": NSNull(), "contentsGravity": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer = surface
         wantsLayer = true
-        layerContentsRedrawPolicy = .duringViewResize
         player.isMuted = true
         player.actionAtItemEnd = .pause
     }
     required init?(coder: NSCoder) { nil }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard bounds.width > 0, bounds.height > 0, let context = NSGraphicsContext.current?.cgContext else { return }
+    override func layout() {
+        super.layout()
+        updateGeometry()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateGeometry()
+    }
+
+    func updateGeometry() {
+        guard let window, !bounds.isEmpty else { return }
+        // The saver service receives full-screen window frames in Quartz coordinates.
+        // Match by origin and size so equal-sized displays can have different scales.
+        let target = NSScreen.screens.first { screen in
+            guard let id = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayBounds(id.uint32Value) == window.frame
+        }
+        let scale = (target ?? window.screen)?.backingScaleFactor ?? window.backingScaleFactor
+        guard renderSize != bounds.size || renderScale != scale else { return }
+        renderSize = bounds.size
+        renderScale = scale
+        updateSurface()
+    }
+
+    private func updateSurface() {
+        guard renderSize.width > 0, renderSize.height > 0 else { return }
         if !lyricsBackdrop, let frameImage {
-            context.draw(frameImage, in: fillRect(for: frameImage))
-        } else {
-            context.drawLinearGradient(Self.placeholder, start: CGPoint(x: bounds.minX, y: bounds.maxY),
-                                       end: CGPoint(x: bounds.maxX, y: bounds.minY), options: [])
-            context.interpolationQuality = .high
-            if let ambient {
-                context.saveGState()
-                context.setAlpha(lyricsBackdrop ? 0.55 : 0.74)
-                context.draw(ambient, in: fillRect(for: ambient))
-                context.restoreGState()
+            surface.contentsGravity = .resizeAspectFill
+            surface.contents = frameImage
+            if !loggedFrame {
+                loggedFrame = true
+                renderLog.notice("Video filling layer bounds \(Int(self.surface.bounds.width)) x \(Int(self.surface.bounds.height))")
             }
-            guard !lyricsBackdrop, let poster else { return }
-            let size = CGSize(width: poster.width, height: poster.height)
-            var dest = CompactLayout.poster(size, in: bounds)
-            if isFlipped { dest.origin.y = bounds.midY * 2 - dest.maxY }
-            let radius = min(dest.width, dest.height) * 0.04
+            return
+        }
+        let width = Int((renderSize.width * renderScale).rounded())
+        let height = Int((renderSize.height * renderScale).rounded())
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+        let rect = CGRect(origin: .zero, size: renderSize)
+        context.scaleBy(x: CGFloat(width) / rect.width, y: CGFloat(height) / rect.height)
+        context.drawLinearGradient(Self.placeholder, start: CGPoint(x: rect.minX, y: rect.maxY),
+                                   end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
+        context.interpolationQuality = .high
+        if let ambient {
+            let factor = max(rect.width / CGFloat(ambient.width), rect.height / CGFloat(ambient.height))
+            let w = CGFloat(ambient.width) * factor, h = CGFloat(ambient.height) * factor
             context.saveGState()
+            context.setAlpha(lyricsBackdrop ? 0.55 : 0.74)
+            context.draw(ambient, in: CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
+            context.restoreGState()
+        }
+        if !lyricsBackdrop, let poster {
+            let dest = CompactLayout.poster(CGSize(width: poster.width, height: poster.height), in: rect)
+            let radius = min(dest.width, dest.height) * 0.04
             context.addPath(CGPath(roundedRect: dest, cornerWidth: radius, cornerHeight: radius, transform: nil))
             context.clip()
             context.draw(poster, in: dest)
-            context.restoreGState()
         }
-        if frameImage != nil && !loggedFrame {
-            loggedFrame = true
-            renderLog.notice("Frame drawn on \(Int(self.bounds.width)) x \(Int(self.bounds.height))")
-        } else if frameImage == nil && !loggedPoster {
-            loggedPoster = true
-            renderLog.notice("Poster drawn on \(Int(self.bounds.width)) x \(Int(self.bounds.height))")
-        }
-    }
-
-    private func fillRect(for image: CGImage) -> CGRect {
-        let scale = max(bounds.width / CGFloat(image.width), bounds.height / CGFloat(image.height))
-        let width = CGFloat(image.width) * scale, height = CGFloat(image.height) * scale
-        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        guard let image = context.makeImage() else { return }
+        surface.contentsGravity = .resize
+        surface.contents = image
+        renderLog.notice("Composited poster \(image.width) x \(image.height) into \(Int(rect.width)) x \(Int(rect.height)) points")
     }
 
     private static func blurred(_ poster: CGImage) -> CGImage? {
@@ -136,8 +149,11 @@ private final class AlbumView: ScreenSaverView {
         guard window != nil else {
             previous = nil
             replaceMotion(nil)
+            surface.contents = nil
+            renderSize = .zero
             return
         }
+        updateGeometry()
         watchState()
         refresh()
         // Also recover if the shared directory does not exist at attachment time.
@@ -184,7 +200,7 @@ private final class AlbumView: ScreenSaverView {
         let backgroundMotion = lyricsBackdrop ? nil : url
         if backgroundMotion != motion { replaceMotion(backgroundMotion) }
         updatePlayback()
-        needsDisplay = true
+        updateSurface()
     }
 
     private func replaceMotion(_ url: URL?) {
@@ -198,7 +214,6 @@ private final class AlbumView: ScreenSaverView {
         frameImage = nil
         motion = url
         loggedFrame = false
-        loggedPoster = false
         guard let url else { return }
         let item = AVPlayerItem(url: url)
         let frames = AVPlayerItemVideoOutput(pixelBufferAttributes: [
@@ -243,7 +258,7 @@ private final class AlbumView: ScreenSaverView {
         var image: CGImage?
         guard VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr, let image else { return }
         frameImage = image
-        needsDisplay = true
+        updateSurface()
     }
 
     deinit {
