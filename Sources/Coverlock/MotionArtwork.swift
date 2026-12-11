@@ -1,26 +1,6 @@
 import AVFoundation
 import SwiftUI
 
-enum MotionSource: Equatable {
-    case music(artist: String, album: String)
-    case spotify(id: String)
-
-    init?(app: PlayerApp?, track: Track?, reduceMotion: Bool) {
-        guard !reduceMotion, let app, let track else { return nil }
-        switch app {
-        case .music: self = .music(artist: track.artist, album: track.album)
-        case .spotify: self = .spotify(id: track.id)
-        }
-    }
-
-    func url(for track: Track) async throws -> URL? {
-        switch self {
-        case .music: return try await ArtworkCatalog.shared.motionURL(for: track)
-        case .spotify(let id): return try await SpotifyCanvas.shared.video(for: id)
-        }
-    }
-}
-
 actor ArtworkCatalog {
     static let shared = ArtworkCatalog()
     private var hits: [String: URL] = [:]
@@ -148,9 +128,6 @@ struct MotionLayer: NSViewRepresentable {
         view.readiness = nil
         view.player.pause()
         view.loop?.disableLooping()
-        view.loop = nil
         view.player.removeAllItems()
-        view.video.player = nil
-        view.source = nil
     }
 }

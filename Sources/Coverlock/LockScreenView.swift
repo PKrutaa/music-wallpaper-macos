@@ -14,8 +14,9 @@ struct LockScreenView: View {
     @State private var readyURL: URL?
     private var expanded: Bool { backdrop == .overlay && !showLyrics && motionURL != nil && readyURL == motionURL }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var motionSource: MotionSource? {
-        MotionSource(app: nowPlaying.app, track: nowPlaying.track, reduceMotion: reduceMotion)
+    private var motionKey: String {
+        guard !reduceMotion, nowPlaying.app == .music, let t = nowPlaying.track else { return "" }
+        return t.artist + "|" + t.album
     }
     let size: CGSize
     var revealLogin: (() -> Void)? = nil
@@ -65,11 +66,11 @@ struct LockScreenView: View {
             }
         }
         .animation(.easeInOut(duration: 0.5), value: nowPlaying.track?.id)
-        .task(id: motionSource) {
+        .task(id: motionKey) {
             readyURL = nil
             motionURL = nil
-            guard let motionSource, let track = nowPlaying.track else { return }
-            let url = try? await motionSource.url(for: track)
+            guard !motionKey.isEmpty, let track = nowPlaying.track else { return }
+            let url = try? await ArtworkCatalog.shared.motionURL(for: track)
             if !Task.isCancelled { motionURL = url }
         }
         .ignoresSafeArea()

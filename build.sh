@@ -12,7 +12,7 @@ cp Resources/Info.plist "$app/Contents/Info.plist"
 ext="$app/Contents/PlugIns/AlbumSaver.appex"
 mkdir -p "$ext/Contents/MacOS"
 swiftc -target "$(uname -m)-apple-macos26.0" -O -parse-as-library -module-name AlbumSaver -import-objc-header AlbumSaver/Private.h \
-  AlbumSaver/Extension.swift Sources/Coverlock/CompactLayout.swift Sources/Coverlock/MotionURL.swift -framework ScreenSaver -framework Foundation -Xlinker -e -Xlinker _NSExtensionMain \
+  AlbumSaver/Extension.swift Sources/Coverlock/CompactLayout.swift -framework ScreenSaver -framework Foundation -Xlinker -e -Xlinker _NSExtensionMain \
   -o "$ext/Contents/MacOS/AlbumSaver"
 cp AlbumSaver/Info.plist "$ext/Contents/"
 codesign --force --sign - --entitlements AlbumSaver/Entitlements.plist "$ext"

@@ -178,7 +178,7 @@ private final class AlbumView: ScreenSaverView {
         previous = name == nil || poster != nil ? data : nil
         lyricsBackdrop = state["lyricsBackdrop"] as? Bool == true
         let url = (state["motion"] as? String).flatMap(URL.init(string:)).flatMap {
-            MotionURL.isAllowed($0) ? $0 : nil
+            $0.scheme == "https" && $0.host == "mvod.itunes.apple.com" && $0.pathExtension == "m3u8" ? $0 : nil
         }
         playing = state["playing"] as? Bool == true
         let backgroundMotion = lyricsBackdrop ? nil : url
