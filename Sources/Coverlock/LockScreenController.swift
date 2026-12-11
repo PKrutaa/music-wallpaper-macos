@@ -10,7 +10,7 @@ final class LockScreenController {
     private var windows: [NSWindow] = []
     var setLyricsBackdrop: ((Bool) -> Void)?
     private var isLocked = false
-    private var loginUIVisible = false
+    private let loginUI = LoginUIVisibility()
     private var previewTimer: Timer?
     private var resyncTimer: Timer?
     private var subscriptions: Set<AnyCancellable> = []
@@ -78,8 +78,7 @@ final class LockScreenController {
         present(onLockScreen: true)
         // The playhead can drift from seeks that don't post a notification; keep lyrics honest.
         resyncTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            guard let self, self.nowPlaying.isPlaying else { return }
-            self.nowPlaying.syncPosition()
+            self?.nowPlaying.syncPosition()
         }
     }
 
@@ -93,24 +92,16 @@ final class LockScreenController {
     }
 
     private func loginUIChanged(visible: Bool) {
-        guard loginUIVisible != visible else { return }
-        loginUIVisible = visible
+        guard loginUI.isVisible != visible else { return }
+        loginUI.isVisible = visible
         guard isLocked, !lyrics.isEnabled else { return }
-        for window in windows { setVisible(visible, window: window) }
-    }
-
-    private func setVisible(_ visible: Bool, window: NSWindow) {
-        window.ignoresMouseEvents = !visible
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
-            window.animator().alphaValue = visible ? 1 : 0
-        }
+        for window in windows { window.ignoresMouseEvents = !visible }
     }
 
     private func unlocked() {
         NSLog("Coverlock: screen unlocked")
         isLocked = false
-        loginUIVisible = false
+        loginUI.isVisible = false
         resyncTimer?.invalidate()
         resyncTimer = nil
         dismiss()
@@ -144,7 +135,7 @@ final class LockScreenController {
                 } else {
                     panel = CompactLayout.panel(in: frame)
                 }
-                let host = FirstMouseHostingView(rootView: LockControls(music: nowPlaying, lyrics: lyrics))
+                let host = FirstMouseHostingView(rootView: LockControls(music: nowPlaying, lyrics: lyrics, loginUI: loginUI))
                 host.sizingOptions = []
                 window.contentView = host
                 window.setFrame(panel, display: false)
@@ -153,16 +144,13 @@ final class LockScreenController {
                     nowPlaying: nowPlaying, lyrics: lyrics, backdrop: backdrop,
                     size: screen.frame.size))
             }
+            window.ignoresMouseEvents = onLockScreen && !lyrics.isEnabled && !loginUI.isVisible
             window.alphaValue = 0
             window.orderFrontRegardless()
             if onLockScreen { SkyLight.shared.attach(window) }
-            if onLockScreen && !lyrics.isEnabled {
-                setVisible(loginUIVisible, window: window)
-            } else {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.4
-                    window.animator().alphaValue = 1
-                }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
+                window.animator().alphaValue = 1
             }
             windows.append(window)
         }
@@ -206,9 +194,14 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+private final class LoginUIVisibility: ObservableObject {
+    @Published var isVisible = false
+}
+
 private struct LockControls: View {
     @ObservedObject var music: NowPlaying
     @ObservedObject var lyrics: LyricsStore
+    @ObservedObject var loginUI: LoginUIVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motionURL: URL?
 
@@ -218,7 +211,7 @@ private struct LockControls: View {
                 if lyrics.isEnabled {
                     LyricsStage(track: track, music: music, lyrics: lyrics, motionURL: motionURL)
                 } else {
-                    CompactPlayer(track: track, nowPlaying: music)
+                    CompactPlayer(track: track, nowPlaying: music, showsControls: loginUI.isVisible)
                 }
             }
             .environment(\.colorScheme, .dark)

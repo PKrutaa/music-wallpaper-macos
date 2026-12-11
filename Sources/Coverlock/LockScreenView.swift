@@ -131,32 +131,47 @@ struct CompactPlayer: View {
     let track: Track
     @ObservedObject var nowPlaying: NowPlaying
 
+    var showsControls = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         GeometryReader { geometry in
             let scale = min(1, geometry.size.width / CompactLayout.playerSize.width,
                             geometry.size.height / CompactLayout.playerSize.height)
-            VStack(spacing: 10) {
-                VStack(spacing: 3) {
-                    Text(track.title)
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                    let detail = [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — ")
-                    if !detail.isEmpty {
-                        Text(detail)
-                            .font(.system(size: 17, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.83))
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 6) {
+                Text(track.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .padding(.horizontal, 32)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .trailing) {
+                        if showsControls {
+                            Image(systemName: "waveform")
+                                .symbolEffect(.variableColor.iterative, isActive: nowPlaying.isPlaying && !reduceMotion)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
                     }
+                let detail = [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — ")
+                if !detail.isEmpty {
+                    Text(detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.85)
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .multilineTextAlignment(.center)
-                Progress(nowPlaying: nowPlaying, duration: track.duration)
-                Controls(nowPlaying: nowPlaying)
+                if showsControls {
+                    Progress(nowPlaying: nowPlaying, duration: track.duration)
+                    Controls(nowPlaying: nowPlaying)
+                }
             }
+            .padding(16)
             .frame(width: 424)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.8), radius: 3, y: 1)
+            .shadow(color: .black.opacity(showsControls ? 0 : 0.8), radius: 3, y: 1)
+            .glassEffect(showsControls ? .regular : .identity, in: .rect(cornerRadius: 26))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showsControls)
             .scaleEffect(scale, anchor: .top)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
@@ -248,8 +263,9 @@ struct Controls: View {
     var body: some View {
         VStack(spacing: 4) {
         HStack(spacing: 6) {
-            if nowPlaying.app == .music {
+            if nowPlaying.app == .music, nowPlaying.favorite != nil {
                 button(nowPlaying.favorite == true ? "star.fill" : "star", size: 20, action: nowPlaying.toggleFavorite)
+                    .disabled(nowPlaying.favoriteIsPending)
                     .accessibilityLabel(nowPlaying.favorite == true ? "Remove from favorites" : "Add to favorites")
             }
             button("backward.fill", size: 24, action: nowPlaying.previous)
