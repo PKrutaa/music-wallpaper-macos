@@ -1,13 +1,13 @@
 # Coverlock · Music Wallpaper for macOS
 
-Press **Control + Command + Q** to lock your Mac with the current album cover on screen. When animated artwork is available in Apple Music, it can fill the display. For static artwork, Coverlock places the cover above the player against a blurred background. macOS handles the login screen, password field, and Touch ID.
+Press **Control + Command + Q** to lock your Mac with the current album cover on screen. Apple Music animated artwork and supported Spotify Canvas loops can fill the display. For static artwork, Coverlock places the cover above the player against a blurred background. macOS handles the login screen, password field, and Touch ID.
 
 The **compact player** shows the track title with the artist and album beneath it. You can play, pause, skip tracks, or drag the scrubber to seek. The timeline and playback buttons fade with the login controls. The title, artist, and album stay visible. Turn on **Show lyrics** to see the cover and playback controls on the left and time-synced lyrics on the right. Click a line to jump to that point in the song. Each display gets its own layout.
 
 ## Requirements
 
 - A Mac running **macOS 26 or later** and developer tools that include the **macOS 26 SDK or later**. Coverlock uses SwiftUI, AppKit, and AVFoundation.
-- The **Music** or **Spotify** desktop app. Both apps support cover art, play/pause, previous/next, seeking, and synced lyrics when available. Spotify uses the static album cover supplied by its desktop app. Music also supports animated artwork, favorites, and AirPlay output selection. Catalog artwork and lyrics require an internet connection and depend on availability for each track.
+- The **Music** or **Spotify** desktop app. Both apps support cover art, play/pause, previous/next, seeking, and synced lyrics when available. Spotify uses a track’s Canvas when the configured sources have it, and otherwise shows its static album cover. Music also supports animated artwork, favorites, and AirPlay output selection. Catalog artwork and lyrics require an internet connection and depend on availability for each track.
 
 Coverlock was tested on an Apple silicon Mac running macOS 27.0.1 with Swift 6.3.2, SDK 26.5, a built-in Retina display, and an LG ultrawide monitor. The lock screen integration uses private macOS interfaces and may need updates after a macOS upgrade.
 
@@ -38,6 +38,18 @@ Coverlock was tested on an Apple silicon Mac running macOS 27.0.1 with Swift 6.3
 | **Start screen saver** | Starts the screen saver selected in System Settings. |
 | **Show on lock screen** | Shows or hides Coverlock’s playback controls while your Mac is locked. |
 
+## Spotify Canvas
+
+Coverlock matches the playing track by its Spotify ID, including when you skip between songs on the same album. It reads a pinned public index once and matches tracks locally. The index has 121 entries with Spotify-hosted MP4 URLs. Coverage is limited, and individual videos may become unavailable. With Reduce Motion enabled, Coverlock uses the static cover. [Public Canvas index](https://github.com/kywagaha/spotify-canvases/blob/0ffb36dadc713beeccb228cafdd2dd1232fa6493/canvases.json)
+
+If you already operate a trusted local metadata service, you can configure its lookup URL once. For example, for a service listening on port 8888, run the following and relaunch Coverlock.
+
+```sh
+defaults write com.krabduke.coverlock spotifyCanvasResolver -string 'http://127.0.0.1:8888/api/canvas'
+```
+
+Coverlock appends the 22-character track ID and reads a JSON object with a `canvas_url` field. A missing entry or unavailable service falls back to the public index. The service must listen on a loopback address. Metadata requests disable cookies and saved credentials, reject redirects, and limit response size. Coverlock does not bundle a resolver or request a Spotify session cookie. Coverlock accepts HTTPS MP4 URLs on `canvaz.scdn.co`. Remove the setting with `defaults delete com.krabduke.coverlock spotifyCanvasResolver`.
+
 ## Troubleshooting
 
 - **The preview works, but the lock screen shows a different image.** Coverlock draws the preview itself. The lock screen background comes from the selected screen saver extension. Check the selection for the affected display, then lock your Mac again with a track playing.
@@ -53,7 +65,7 @@ Coverlock was tested on an Apple silicon Mac running macOS 27.0.1 with Swift 6.3
 
 ## Privacy and data
 
-Coverlock reads track metadata and sends playback commands using Apple Events. Artwork searches send the track title and artist to Apple. When lyrics are enabled, Coverlock sends the title, artist, album, and track duration to LRCLIB. Spotify supplies its own cover image URL. [Apple’s catalog search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) · [LRCLIB](https://lrclib.net)
+Coverlock reads track metadata and sends playback commands using Apple Events. Artwork searches send the track title and artist to Apple. When lyrics are enabled, Coverlock sends the title, artist, album, and track duration to LRCLIB. Spotify supplies its own cover image URL. Canvas lookup fetches the same index from GitHub for all listeners. A configured local resolver receives the Spotify track ID. The video streams from Spotify’s CDN. [Apple’s catalog search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) · [LRCLIB](https://lrclib.net)
 
 Coverlock stores the current artwork and playback state in `~/Library/Application Support/Coverlock/NativeArt/`. The sandboxed AlbumSaver extension reads that directory and uses the network to stream animated artwork. The media controls accept clicks while your Mac is locked. Password entry stays in the native macOS login field.
 
