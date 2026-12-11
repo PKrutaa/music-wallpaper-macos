@@ -207,6 +207,7 @@ private struct LockControls: View {
 
     var body: some View {
         if let track = music.track {
+            let source = MotionSource(app: music.app, track: track, reduceMotion: reduceMotion || !lyrics.isEnabled)
             Group {
                 if lyrics.isEnabled {
                     LyricsStage(track: track, music: music, lyrics: lyrics, motionURL: motionURL)
@@ -215,10 +216,10 @@ private struct LockControls: View {
                 }
             }
             .environment(\.colorScheme, .dark)
-            .task(id: lyrics.isEnabled && !reduceMotion && music.app == .music ? track.artist + "|" + track.album : "") {
+            .task(id: source) {
                 motionURL = nil
-                guard lyrics.isEnabled, !reduceMotion, music.app == .music else { return }
-                let url = try? await ArtworkCatalog.shared.motionURL(for: track)
+                guard let source else { return }
+                let url = try? await source.url(for: track)
                 if !Task.isCancelled { motionURL = url }
             }
         }

@@ -2,10 +2,6 @@ import AppKit
 import Combine
 
 @MainActor final class NativeArt {
-    private struct Album: Equatable {
-        let artist: String
-        let title: String
-    }
     private struct State: Codable, Equatable {
         var playing = false
         var lyricsBackdrop = false
@@ -15,7 +11,7 @@ import Combine
     private let directory = URL.applicationSupportDirectory.appending(path: "Coverlock/NativeArt")
     private var subscription: AnyCancellable?
     private var task: Task<Void, Never>?
-    private var album: Album?
+    private var source: MotionSource?
     private var previousImage: NSImage?
     private var state = State()
     private var published: State?
@@ -25,21 +21,21 @@ import Combine
             .debounce(for: .milliseconds(0), scheduler: RunLoop.main)
             .sink { [weak self, weak music] track, image, playing in
                 guard let self else { return }
-                let next = music?.app == .music && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    ? track.map { Album(artist: $0.artist, title: $0.album) } : nil
-                if next != self.album {
+                let next = MotionSource(app: music?.app, track: track,
+                                        reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                if next != self.source {
                     self.task?.cancel()
-                    self.album = next
+                    self.source = next
                     self.state.motion = nil
-                    if let track, next != nil {
+                    if let track, let next {
                         self.task = Task {
                             do {
-                                let url = try await ArtworkCatalog.shared.motionURL(for: track)
-                                guard !Task.isCancelled, self.album == next else { return }
+                                let url = try await next.url(for: track)
+                                guard !Task.isCancelled, self.source == next else { return }
                                 self.state.motion = url?.absoluteString
                                 self.publish()
                             } catch {
-                                if !Task.isCancelled { self.album = nil }
+                                if !Task.isCancelled { self.source = nil }
                             }
                         }
                     }
