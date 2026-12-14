@@ -48,6 +48,15 @@ private final class AlbumView: ScreenSaverView {
     private var ambient: CGImage?
     private var lyricsBackdrop = false
     private var frameImage: CGImage?
+    private var signal: MotionSignal?
+    private var motionLock: FileHandle? {
+        didSet {
+            guard oldValue != nil || motionLock != nil else { return }
+            try? oldValue?.close()
+            DistributedNotificationCenter.default().postNotificationName(
+                MotionSignal.changed, object: nil, userInfo: nil, deliverImmediately: true)
+        }
+    }
     private var loggedFrame = false
     private let directory = URL(fileURLWithPath: String(cString: getpwuid(getuid()).pointee.pw_dir))
         .appending(path: "Library/Application Support/Coverlock/NativeArt")
@@ -81,8 +90,14 @@ private final class AlbumView: ScreenSaverView {
             guard let id = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber else { return false }
             return CGDisplayBounds(id.uint32Value) == window.frame
         }
-        let scale = (target ?? window.screen)?.backingScaleFactor ?? window.backingScaleFactor
-        guard renderSize != bounds.size || renderScale != scale else { return }
+        let screen = target ?? window.screen
+        let scale = screen?.backingScaleFactor ?? window.backingScaleFactor
+        let next = isPreview ? nil : screen.flatMap { MotionSignal(screen: $0, directory: directory) }
+        guard renderSize != bounds.size || renderScale != scale || signal != next else { return }
+        if signal != next {
+            motionLock = nil
+            signal = next
+        }
         renderSize = bounds.size
         renderScale = scale
         updateSurface()
@@ -93,12 +108,14 @@ private final class AlbumView: ScreenSaverView {
         if !lyricsBackdrop, let frameImage {
             surface.contentsGravity = .resizeAspectFill
             surface.contents = frameImage
+            if motionLock == nil { motionLock = signal?.acquire() }
             if !loggedFrame {
                 loggedFrame = true
                 renderLog.notice("Video filling layer bounds \(Int(self.surface.bounds.width)) x \(Int(self.surface.bounds.height))")
             }
             return
         }
+        motionLock = nil
         let width = Int((renderSize.width * renderScale).rounded())
         let height = Int((renderSize.height * renderScale).rounded())
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -181,6 +198,8 @@ private final class AlbumView: ScreenSaverView {
     }
 
     private func refresh() {
+        // The player may create its signal file after the first frame (even when paused).
+        if frameImage != nil, !lyricsBackdrop, motionLock == nil { motionLock = signal?.acquire() }
         guard let data = try? Data(contentsOf: directory.appending(path: "state.json")),
               data != previous,
               let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
@@ -215,6 +234,7 @@ private final class AlbumView: ScreenSaverView {
         player.replaceCurrentItem(with: nil)
         output = nil
         frameImage = nil
+        motionLock = nil
         motion = url
         loggedFrame = false
         guard let url else { return }

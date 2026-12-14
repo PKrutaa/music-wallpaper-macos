@@ -2,7 +2,7 @@
 
 Press **Control + Command + Q** to lock your Mac with the current album cover on screen. When animated artwork is available in Apple Music, it can fill the display. For static artwork, Coverlock places the cover above the player against a blurred background. macOS handles the login screen, password field, and Touch ID.
 
-The **compact player** shows the track title with the artist and album beneath it. You can play, pause, skip tracks, or drag the scrubber to seek. The timeline and playback buttons fade with the login controls. The title, artist, and album stay visible. Turn on **Show lyrics** to see the cover and playback controls on the left and time-synced lyrics on the right. Click a line to jump to that point in the song. Each display gets its own layout.
+The **compact player** shows the track title with the artist and album beneath it. You can play, pause, skip tracks, or drag the scrubber to seek. When the login controls fade, full-screen animations play without text or controls. Static covers keep the title, artist, and album visible. Turn on **Show lyrics** to see the cover and playback controls on the left and time-synced lyrics on the right. Click a line to jump to that point in the song. Each display gets its own layout.
 
 ## Requirements
 

@@ -41,6 +41,9 @@ final class LockScreenController {
         center.addObserver(forName: .init("com.apple.screenLockUIIsHidden"), object: nil, queue: .main) { [weak self] _ in
             self?.loginUIChanged(visible: false)
         }
+        center.addObserver(forName: MotionSignal.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.syncMotion()
+        }
 
         let workspace = NSWorkspace.shared.notificationCenter
         for event in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
@@ -141,6 +144,7 @@ final class LockScreenController {
     // Waking to the native login screen can skip the screen saver entirely.
     // Keep the backup artwork click-through and outside the native login areas.
     private func syncFallback() {
+        syncMotion()
         guard Settings.enabled, Settings.backdrop == .overlay, !windows.isEmpty,
               !lyrics.isEnabled, !saverAttached() else {
             removeFallbackCovers()
@@ -181,8 +185,15 @@ final class LockScreenController {
         }
     }
 
+    private func syncMotion() {
+        guard isLocked, !displaysAsleep, !lyrics.isEnabled, Settings.backdrop == .overlay else { return }
+        let active = Set(NSScreen.screens.compactMap { MotionSignal(screen: $0) }.filter(\.isActive))
+        if loginUI.animatedDisplays != active { loginUI.animatedDisplays = active }
+    }
+
     private func loginUIChanged(visible: Bool) {
         guard loginUI.isVisible != visible else { return }
+        if !visible { syncMotion() }
         loginUI.isVisible = visible
         guard isLocked, !lyrics.isEnabled else { return }
         for window in windows { window.ignoresMouseEvents = !visible }
@@ -212,7 +223,10 @@ final class LockScreenController {
 
         let backdrop = Settings.backdrop
 
-        if onLockScreen { setLyricsBackdrop?(lyrics.isEnabled && backdrop == .overlay) }
+        if onLockScreen {
+            setLyricsBackdrop?(lyrics.isEnabled && backdrop == .overlay)
+            syncMotion()
+        }
         for screen in NSScreen.screens {
             let window = LockScreenWindow(screen: screen)
             if onLockScreen {
@@ -225,7 +239,8 @@ final class LockScreenController {
                 } else {
                     panel = CompactLayout.panel(in: frame)
                 }
-                let host = FirstMouseHostingView(rootView: LockControls(music: nowPlaying, lyrics: lyrics, loginUI: loginUI))
+                let host = FirstMouseHostingView(rootView: LockControls(
+                    music: nowPlaying, lyrics: lyrics, loginUI: loginUI, signal: MotionSignal(screen: screen)))
                 host.sizingOptions = []
                 window.contentView = host
                 window.setFrame(panel, display: false)
@@ -258,6 +273,7 @@ final class LockScreenController {
             window.close()
         }
         windows = []
+        loginUI.animatedDisplays = []
         setLyricsBackdrop?(false)
     }
 }
@@ -290,6 +306,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 
 private final class LoginUIVisibility: ObservableObject {
     @Published var isVisible = false
+    @Published var animatedDisplays: Set<MotionSignal> = []
 }
 
 private struct FallbackCover: View {
@@ -338,6 +355,7 @@ private struct LockControls: View {
     @ObservedObject var music: NowPlaying
     @ObservedObject var lyrics: LyricsStore
     @ObservedObject var loginUI: LoginUIVisibility
+    let signal: MotionSignal?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motionURL: URL?
 
@@ -347,7 +365,15 @@ private struct LockControls: View {
                 if lyrics.isEnabled {
                     LyricsStage(track: track, music: music, lyrics: lyrics, motionURL: motionURL)
                 } else {
-                    CompactPlayer(track: track, nowPlaying: music, showsControls: loginUI.isVisible)
+                    let animated = signal.map(loginUI.animatedDisplays.contains) ?? false
+                    let hidden = animated && !loginUI.isVisible
+                    ZStack {
+                        if !hidden {
+                            CompactPlayer(track: track, nowPlaying: music, showsControls: loginUI.isVisible)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: hidden)
                 }
             }
             .environment(\.colorScheme, .dark)
