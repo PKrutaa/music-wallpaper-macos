@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nativeArt.start(nowPlaying)
         lyrics.start()
         lockScreen.setLyricsBackdrop = { [weak self] in self?.nativeArt.setLyricsBackdrop($0) }
+        lockScreen.saverAttached = { [weak self] in self?.nativeArt.saverAttached == true }
         lockScreen.start()
         shortcutSubscription = nowPlaying.$track.sink { [weak self] track in
             self?.shortcut?.setActive(Settings.enabled && Settings.backdrop == .overlay && track != nil)

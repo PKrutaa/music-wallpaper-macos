@@ -194,6 +194,12 @@ final class NowPlaying: ObservableObject {
 
     // MARK: Artwork
 
+    func retryMissingArtwork() {
+        guard artwork == nil, let app, let track else { return }
+        artworkTask?.cancel()
+        loadArtwork(app, track: track)
+    }
+
     private func loadArtwork(_ source: PlayerApp, track: Track) {
         if source == .music {
             let read = "if (count of artworks of current track) > 0 then return data of artwork 1 of current track"

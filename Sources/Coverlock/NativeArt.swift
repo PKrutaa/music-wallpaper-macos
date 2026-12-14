@@ -13,6 +13,13 @@ import Combine
         var motion: String?
     }
     private let directory = URL.applicationSupportDirectory.appending(path: "Coverlock/NativeArt")
+    var saverAttached: Bool {
+        let fd = open(directory.path, O_RDONLY)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
+    }
+
     private var subscription: AnyCancellable?
     private var task: Task<Void, Never>?
     private var album: Album?

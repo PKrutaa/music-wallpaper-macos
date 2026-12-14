@@ -170,6 +170,9 @@ private final class AlbumView: ScreenSaverView {
     private func watchState() {
         let fd = open(directory.path, O_EVTONLY)
         guard fd >= 0 else { return }
+        // The app probes this shared lock before requesting a saver on wake.
+        // Closing the watcher (or exiting) automatically releases it.
+        if !isPreview { _ = flock(fd, LOCK_SH | LOCK_NB) }
         let observer = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
         observer.setEventHandler { [weak self] in self?.refresh() }
         observer.setCancelHandler { close(fd) }

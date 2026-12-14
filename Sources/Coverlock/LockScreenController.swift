@@ -9,6 +9,10 @@ final class LockScreenController {
     private let lyrics: LyricsStore
     private var windows: [NSWindow] = []
     var setLyricsBackdrop: ((Bool) -> Void)?
+    var saverAttached: () -> Bool = { false }
+    private var recovery: Task<Void, Never>?
+    private var displaysAsleep = false
+    private var fallbackCovers: [NSWindow] = []
     private var isLocked = false
     private let loginUI = LoginUIVisibility()
     private var previewTimer: Timer?
@@ -37,6 +41,28 @@ final class LockScreenController {
         center.addObserver(forName: .init("com.apple.screenLockUIIsHidden"), object: nil, queue: .main) { [weak self] _ in
             self?.loginUIChanged(visible: false)
         }
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            workspace.publisher(for: event).receive(on: RunLoop.main).sink { [weak self] _ in
+                self?.displaysAsleep = true
+                self?.recovery?.cancel()
+            }.store(in: &subscriptions)
+        }
+        for event in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            workspace.publisher(for: event).receive(on: RunLoop.main).sink { [weak self] _ in
+                guard let self else { return }
+                self.displaysAsleep = false
+                self.restoreAfterWake()
+            }.store(in: &subscriptions)
+        }
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.isLocked, !self.displaysAsleep, self.sessionLocked else { return }
+                self.dismiss()
+                self.present(onLockScreen: true)
+            }.store(in: &subscriptions)
 
         lyrics.$isEnabled.removeDuplicates().dropFirst()
             .receive(on: RunLoop.main)
@@ -78,8 +104,72 @@ final class LockScreenController {
         present(onLockScreen: true)
         // The playhead can drift from seeks that don't post a notification; keep lyrics honest.
         resyncTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            self?.nowPlaying.syncPosition()
+            guard let self, !self.displaysAsleep else { return }
+            self.nowPlaying.syncPosition()
+            if self.sessionLocked { self.syncFallback() }
         }
+    }
+
+    private var sessionLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    private func restoreAfterWake() {
+        if sessionLocked {
+            if isLocked { recoverBackdrop() } else { locked() }
+        } else if isLocked {
+            unlocked()
+        }
+    }
+
+    private func recoverBackdrop() {
+        recovery?.cancel()
+        guard isLocked, !displaysAsleep, Settings.enabled, Settings.backdrop == .overlay,
+              nowPlaying.track != nil else { return }
+        recovery = Task { @MainActor [weak self] in
+            for delay in [150, 350, 750, 1500, 3000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, self.isLocked, !self.displaysAsleep, self.sessionLocked,
+                      self.nowPlaying.track != nil, Settings.enabled, Settings.backdrop == .overlay else { return }
+                self.syncFallback()
+                if delay == 1500 { self.nowPlaying.retryMissingArtwork() }
+                if self.fallbackCovers.isEmpty && self.nowPlaying.artwork != nil { return }
+            }
+        }
+    }
+
+    // Waking to the native login screen can skip the screen saver entirely.
+    // Keep the backup artwork click-through and outside the native login areas.
+    private func syncFallback() {
+        guard Settings.enabled, Settings.backdrop == .overlay, !windows.isEmpty,
+              !lyrics.isEnabled, !saverAttached() else {
+            removeFallbackCovers()
+            return
+        }
+        guard fallbackCovers.isEmpty else { return }
+        for (screen, controls) in zip(NSScreen.screens, windows) {
+            let frame = screen.frame
+            let panel = CompactLayout.panel(in: frame)
+            let rect = CGRect(x: frame.minX, y: panel.minY, width: frame.width,
+                              height: frame.height * 2 / 3 - (panel.minY - frame.minY))
+            let window = LockScreenWindow(screen: screen)
+            let host = NSHostingView(rootView: FallbackCover(music: nowPlaying, screenSize: frame.size))
+            host.sizingOptions = []
+            window.contentView = host
+            window.setFrame(rect, display: false)
+            window.ignoresMouseEvents = true
+            SkyLight.shared.attach(window)
+            window.order(.below, relativeTo: controls.windowNumber)
+            fallbackCovers.append(window)
+        }
+    }
+
+    private func removeFallbackCovers() {
+        for window in fallbackCovers {
+            SkyLight.shared.detach(window)
+            window.close()
+        }
+        fallbackCovers.removeAll()
     }
 
     func startSelectedScreenSaver() {
@@ -154,10 +244,14 @@ final class LockScreenController {
             }
             windows.append(window)
         }
+        if onLockScreen { recoverBackdrop() }
         NSLog("Coverlock: showing on \(windows.count) screen(s), lockScreen=\(onLockScreen), background=\(backdrop.rawValue)")
     }
 
     private func dismiss() {
+        recovery?.cancel()
+        recovery = nil
+        removeFallbackCovers()
         for window in windows {
             SkyLight.shared.detach(window)
             window.orderOut(nil)
@@ -196,6 +290,48 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 
 private final class LoginUIVisibility: ObservableObject {
     @Published var isVisible = false
+}
+
+private struct FallbackCover: View {
+    @ObservedObject var music: NowPlaying
+    let screenSize: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motionURL: URL?
+
+    var body: some View {
+        let bounds = CGRect(origin: .zero, size: screenSize)
+        let poster = CompactLayout.poster(CGSize(width: 1, height: 1), in: bounds)
+        let album = music.app == .music && !reduceMotion ? music.track?.album : nil
+        GeometryReader { area in
+            ZStack(alignment: .top) {
+                if let image = music.artwork {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: area.size.width, height: area.size.height)
+                        .clipped()
+                        .blur(radius: 65, opaque: true)
+                        .overlay(Color.black.opacity(0.26))
+                        .mask(LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.23),
+                            .init(color: .black, location: 0.70),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .top, endPoint: .bottom))
+                }
+                Cover(image: music.artwork, size: poster.width, motionURL: motionURL, playing: music.isPlaying)
+                    .position(x: area.size.width / 2, y: screenSize.height * 2 / 3 - poster.midY)
+            }
+            .frame(width: area.size.width, height: area.size.height)
+            .clipped()
+        }
+        .task(id: album.map { (music.track?.artist ?? "") + "|" + $0 }) {
+            motionURL = nil
+            guard album != nil, let track = music.track else { return }
+            let url = try? await ArtworkCatalog.shared.motionURL(for: track)
+            if !Task.isCancelled { motionURL = url }
+        }
+    }
 }
 
 private struct LockControls: View {
